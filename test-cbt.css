@@ -144,12 +144,12 @@ html.is-desktop .review-section-strip {
 
 @media (min-width: 1024px) {
     html.is-desktop #live-test-container {
-        max-width: 1440px;
-        margin: 0 auto;
+        max-width: none;
+        margin: 0;
         width: 100%;
-        border-left: 1px solid var(--border-color);
-        border-right: 1px solid var(--border-color);
-        box-shadow: 0 0 40px rgba(0,0,0,0.06);
+        border-left: none;
+        border-right: none;
+        box-shadow: none;
         overflow: hidden;
     }
 
@@ -542,14 +542,14 @@ html.is-desktop .review-section-strip {
         margin-bottom: 10px !important;
         font-weight: 700 !important;
         color: var(--text-muted) !important;
-        font-size: 12px !important;
+        font-size: var(--cbt-desktop-inst-size, 12px) !important;
         text-transform: uppercase !important;
         letter-spacing: 0.05em !important;
     }
 
     html.is-desktop #cbt-question-workspace.has-passage .passage-text {
         font-family: var(--font-serif, 'Lora', Georgia, serif) !important;
-        font-size: 15px !important;
+        font-size: var(--cbt-passage-size, 15px) !important;
         line-height: 1.82 !important;
         color: var(--text-dark) !important;
         max-height: none !important;
@@ -561,6 +561,12 @@ html.is-desktop .review-section-strip {
         hyphens: auto !important;
         text-wrap: pretty !important;
         padding-right: 4px !important;
+    }
+
+    html.is-desktop #cbt-question-workspace.has-passage .passage-text.pj-passage {
+        text-align: left !important;
+        white-space: normal !important;
+        line-height: 1.65 !important;
     }
 
     html.is-desktop #cbt-question-workspace.has-passage #view-more-btn {

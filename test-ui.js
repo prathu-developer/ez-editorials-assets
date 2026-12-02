@@ -171,6 +171,170 @@
         return escaped;
     }
 
+    function escapeRegExp(str) {
+        return String(str).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    }
+
+    function replaceOutsideHtmlTags(text, regex, replacer) {
+        if (!text) return '';
+        return String(text).split(/(<[^>]+>)/g).map((part, idx) => {
+            if (idx % 2 === 1) return part;
+            return part.replace(regex, replacer);
+        }).join('');
+    }
+
+    function buildFlexiblePhraseRegex(phrase, flags = 'gi', useWordBoundaries = true) {
+        let pattern = escapeRegExp(phrase.trim())
+            .replace(/\s+/g, '\\s+')
+            .replace(/['’]/g, "['’]")
+            .replace(/["“”]/g, '["“”]');
+        if (useWordBoundaries) {
+            const first = phrase.trim().charAt(0);
+            const last = phrase.trim().charAt(phrase.trim().length - 1);
+            if (/[A-Za-z0-9_]/.test(first)) pattern = '\\b' + pattern;
+            if (/[A-Za-z0-9_]/.test(last)) pattern = pattern + '\\b';
+        }
+        return new RegExp(`(${pattern})`, flags);
+    }
+
+    function highlightVocabAndImprovement(rawQText) {
+        if (!rawQText) return rawQText;
+        const text = String(rawQText);
+        const nlIdx = text.indexOf('\n');
+        let promptPart = nlIdx !== -1 ? text.slice(0, nlIdx) : text;
+        let sentencePart = nlIdx !== -1 ? text.slice(nlIdx) : '';
+
+        // 1. Vocabulary Quiz target word: "... SIMILAR/OPPOSITE meaning of 'word'?"
+        let vocabTarget = null;
+        promptPart = promptPart.replace(
+            /((?:SIMILAR|OPPOSITE|closest|contextual)?\s*(?:meaning|synonym|antonym)\s+of\s+)(?:"([^"\n]{1,60})"|“([^”\n]{1,60})”|'([^'\n]{1,60})'|‘([^’\n]{1,60})’)/i,
+            (full, prefix, dq, cdq, sq, csq) => {
+                const word = dq || cdq || sq || csq;
+                const openQ = dq ? '"' : (cdq ? '“' : (sq ? "'" : '‘'));
+                const closeQ = dq ? '"' : (cdq ? '”' : (sq ? "'" : '’'));
+                vocabTarget = word.trim();
+                return `${prefix}${openQ}<strong class="exam-target-word">${word}</strong>${closeQ}`;
+            }
+        );
+
+        if (vocabTarget && sentencePart) {
+            const wordRx = buildFlexiblePhraseRegex(vocabTarget, 'gi', true);
+            if (wordRx.test(sentencePart)) {
+                wordRx.lastIndex = 0;
+                sentencePart = replaceOutsideHtmlTags(sentencePart, wordRx, '<strong class="exam-target-word">$1</strong>');
+            } else {
+                const looseRx = buildFlexiblePhraseRegex(vocabTarget, 'gi', false);
+                sentencePart = replaceOutsideHtmlTags(sentencePart, looseRx, '<strong class="exam-target-word">$1</strong>');
+            }
+        }
+
+        // 2. Sentence Improvement target phrase: 'Choose the best replacement for the words "..."'
+        let impTarget = null;
+        promptPart = promptPart.replace(
+            /(replacement\s+for\s+(?:the\s+(?:words|phrase|part|underlined\s+part)\s+)?)(?:"([^"\n]{2,180})"|“([^”\n]{2,180})”|'([^'\n]{2,180})'|‘([^’\n]{2,180})’)/i,
+            (full, prefix, dq, cdq, sq, csq) => {
+                const phrase = dq || cdq || sq || csq;
+                const openQ = dq ? '"' : (cdq ? '“' : (sq ? "'" : '‘'));
+                const closeQ = dq ? '"' : (cdq ? '”' : (sq ? "'" : '’'));
+                impTarget = phrase.trim();
+                return `${prefix}${openQ}<strong class="exam-target-phrase">${phrase}</strong>${closeQ}`;
+            }
+        );
+
+        if (impTarget && sentencePart) {
+            const phraseRx = buildFlexiblePhraseRegex(impTarget, 'gi', true);
+            if (phraseRx.test(sentencePart)) {
+                phraseRx.lastIndex = 0;
+                sentencePart = replaceOutsideHtmlTags(sentencePart, phraseRx, '<strong class="exam-target-phrase exam-phrase-underline">$1</strong>');
+            } else {
+                const looseRx = buildFlexiblePhraseRegex(impTarget, 'gi', false);
+                sentencePart = replaceOutsideHtmlTags(sentencePart, looseRx, '<strong class="exam-target-phrase exam-phrase-underline">$1</strong>');
+            }
+        }
+
+        return promptPart + sentencePart;
+    }
+
+    function formatParaJumbleContent(passage, instruction, rawQText) {
+        if (!passage || !passage.trim()) {
+            return { isParaJumble: false, passage, instruction, rawQText };
+        }
+
+        const lines = String(passage).split(/\r?\n/).map(l => l.trim()).filter(Boolean);
+        const lineRx = /^(?:\(([A-Za-z0-9]{1,2})\)|([A-Za-z0-9]{1,2})[).:])\s+(.+)$/;
+        const matchedLines = lines.filter(l => lineRx.test(l));
+        const combinedCueText = `${instruction || ''} ${rawQText || ''}`;
+        const hasPjCue = /\b(?:rearrange|coherent paragraph|logical (?:sequence|order)|sentences are given|sentence\s+\(?[A-Z0-9]+\)?\s+is\s+fixed|fixed\s+at\s+position)\b/i.test(combinedCueText);
+
+        if (matchedLines.length < 3 || (!hasPjCue && matchedLines.length !== lines.length)) {
+            return { isParaJumble: false, passage, instruction, rawQText };
+        }
+
+        const fixedMap = {};
+        const addFixed = (label, pos) => {
+            if (!label) return;
+            const key = String(label).toUpperCase();
+            if (!fixedMap[key] || pos) {
+                fixedMap[key] = pos ? `POS ${pos}` : '';
+            }
+        };
+
+        const cueSources = [String(instruction || ''), String(rawQText || '')];
+        for (const src of cueSources) {
+            for (const m of src.matchAll(/\bSentence\s+\(?([A-Z0-9]{1,2})\)?\s+is\s+fixed(?:\s+at\s+(?:the\s+)?(?:position\s+)?(\d+|first|last))?/gi)) {
+                const posVal = m[2] ? m[2].toUpperCase() : '';
+                addFixed(m[1], posVal);
+            }
+            for (const m of src.matchAll(/\(with\s+(?:Sentence\s+)?\(?([A-Z0-9]{1,2})\)?\s+at\s+(?:position\s+)?(\d+)\)/gi)) {
+                addFixed(m[1], m[2]);
+            }
+            for (const m of src.matchAll(/\b([A-Z0-9]{1,2})\s+is\s+fixed\s+(?:at|in)\s+(?:the\s+)?(?:position\s+)?(\d+|first|last)\b/gi)) {
+                addFixed(m[1], m[2].toUpperCase());
+            }
+        }
+
+        // Classic S1 / S6 opening and closing fixed sentence labels
+        for (const line of lines) {
+            const lm = line.match(lineRx);
+            if (lm) {
+                const lbl = (lm[1] || lm[2]).toUpperCase();
+                if (lbl === 'S1' && !fixedMap[lbl]) addFixed('S1', 'FIRST');
+                if (lbl === 'S6' && !fixedMap[lbl]) addFixed('S6', 'LAST');
+            }
+        }
+
+        let formattedInst = String(instruction || '');
+        formattedInst = formattedInst.replace(
+            /(Sentence\s+\(?[A-Z0-9]{1,2}\)?\s+is\s+fixed(?:\s+(?:at\s+(?:the\s+)?(?:position\s+)?(?:\d+|first|last)|in\s+its\s+correct\s+position))?\.?)/gi,
+            '<strong class="pj-inst-fixed">$1</strong>'
+        );
+
+        let formattedQ = String(rawQText || '');
+        formattedQ = formattedQ.replace(
+            /(\(with\s+(?:Sentence\s+)?\(?[A-Z0-9]{1,2}\)?\s+at\s+(?:position\s+)?\d+\))/gi,
+            '<strong class="pj-inst-fixed">$1</strong>'
+        );
+
+        const formattedRows = lines.map(line => {
+            const lm = line.match(lineRx);
+            if (!lm) return `<span class="pj-sent-row">${line}</span>`;
+            const lbl = (lm[1] || lm[2]).toUpperCase();
+            if (Object.prototype.hasOwnProperty.call(fixedMap, lbl)) {
+                const posMeta = fixedMap[lbl];
+                const badgeText = posMeta ? `FIXED · ${posMeta}` : 'FIXED';
+                return `<span class="pj-sent-row pj-sent-fixed"><span class="pj-fixed-badge">${badgeText}</span><strong class="pj-fixed-line">${line}</strong></span>`;
+            }
+            return `<span class="pj-sent-row">${line}</span>`;
+        });
+
+        return {
+            isParaJumble: true,
+            passage: formattedRows.join(''),
+            instruction: formattedInst,
+            rawQText: formattedQ
+        };
+    }
+
     function extractRcTargetJs(qText, expl, passageText) {
         if (!qText && !expl) return null;
         qText = String(qText || '');
@@ -352,8 +516,15 @@
 
         let rawQText = q.text || q.question_text || '';
         let currentPassage = passage;
+        let currentInstruction = instruction;
 
-        if (passage && passage.trim() !== "") {
+        const pjResult = formatParaJumbleContent(currentPassage, currentInstruction, rawQText);
+        const isParaJumble = pjResult.isParaJumble;
+        if (isParaJumble) {
+            currentPassage = pjResult.passage;
+            currentInstruction = pjResult.instruction;
+            rawQText = pjResult.rawQText;
+        } else if (passage && passage.trim() !== "") {
             const target = extractRcTargetJs(rawQText, q.explanation, currentPassage);
             if (target) {
                 if (target.type === 'blank') {
@@ -383,6 +554,8 @@
             currentPassage = currentPassage.replace(/(?<!class="[^"]*)(\([A-Za-z0-9]{1,3}\))\s*(?:\[_{2,}\]|_{2,})/g, '<strong class="rc-blank">$1 [______]</strong>');
         }
 
+        rawQText = highlightVocabAndImprovement(rawQText);
+
         // Desktop 50/50 Split-Pane Class Toggle
         const workspace = document.getElementById('cbt-question-workspace');
         const scrollArea = document.querySelector('.cbt-left-pane .scroll-area');
@@ -397,14 +570,15 @@
             }
         }
 
-        if (instruction || currentPassage) {
+        if (currentInstruction || currentPassage) {
             if (passageBlock) passageBlock.style.display = 'block';
             if (instText) {
-                instText.style.display = instruction ? 'block' : 'none';
-                instText.innerHTML = formatExamContent(instruction);
+                instText.style.display = currentInstruction ? 'block' : 'none';
+                instText.innerHTML = formatExamContent(currentInstruction);
             }
             if (passageText) {
                 passageText.style.display = currentPassage ? 'block' : 'none';
+                passageText.classList.toggle('pj-passage', isParaJumble);
                 passageText.innerHTML = formatExamContent(currentPassage);
                 if (isPassageExpanded) {
                     passageText.classList.remove('collapsed');
@@ -823,10 +997,16 @@
         if (m) m.style.display = 'flex';
     }
 
-    function applyFontSize(size) {
-        window.PlatformBridge?.haptic('light');
+    function applyFontSize(size, silent = false) {
+        if (!silent) window.PlatformBridge?.haptic('light');
+        const normalized = ['small', 'normal', 'large', 'xlarge'].includes(size) ? size : 'normal';
         document.body.classList.remove('font-small', 'font-large', 'font-xlarge');
-        if (size !== 'normal') document.body.classList.add(`font-${size}`);
+        if (normalized !== 'normal') document.body.classList.add(`font-${normalized}`);
+        try {
+            localStorage.setItem('ez_test_font_size', normalized);
+        } catch (e) {}
+        const radio = document.querySelector(`input[name="fontsize"][value="${normalized}"]`);
+        if (radio) radio.checked = true;
     }
 
     function toggleReattemptMode() {
@@ -1030,6 +1210,10 @@
     async function init() {
         setupAntiCheat();
         setupKeyboardShortcuts();
+        try {
+            const savedFontSize = localStorage.getItem('ez_test_font_size');
+            if (savedFontSize) applyFontSize(savedFontSize, true);
+        } catch (e) {}
 
         // Bind Timer Tick Event
         engine.on('timerTick', (remaining, formatted, isWarning, isCritical) => {
