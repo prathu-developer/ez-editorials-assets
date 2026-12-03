@@ -313,6 +313,7 @@ body.font-xlarge {
 
 .q-label { font-size: var(--cbt-q-label-size, 15px); font-weight: 700; margin-bottom: 8px; color: var(--text-dark); transition: font-size 0.15s ease; }
 .q-text { font-size: var(--cbt-q-size, 16px); line-height: 1.6; font-weight: 400; margin-bottom: 24px; color: var(--text-dark); transition: font-size 0.15s ease; white-space: pre-wrap; }
+.q-text-fallback { color: var(--text-muted, #64748b); font-style: italic; }
 
 .q-text strong,
 .inst-text strong,

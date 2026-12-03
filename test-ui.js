@@ -265,8 +265,13 @@
         const matchedLines = lines.filter(l => lineRx.test(l));
         const combinedCueText = `${instruction || ''} ${rawQText || ''}`;
         const hasPjCue = /\b(?:rearrange|coherent paragraph|logical (?:sequence|order)|sentences are given|sentence\s+\(?[A-Z0-9]+\)?\s+is\s+fixed|fixed\s+at\s+position)\b/i.test(combinedCueText);
+        const labels = matchedLines.map(l => {
+            const m = l.match(lineRx);
+            return (m[1] || m[2] || '').toUpperCase();
+        });
+        const allPjLetterLabels = labels.length > 0 && labels.every(lbl => /^[A-FP-S]$|^S[1-6]$/.test(lbl));
 
-        if (matchedLines.length < 3 || (!hasPjCue && matchedLines.length !== lines.length)) {
+        if (matchedLines.length < 3 || (!hasPjCue && (!allPjLetterLabels || matchedLines.length !== lines.length))) {
             return { isParaJumble: false, passage, instruction, rawQText };
         }
 
@@ -615,7 +620,18 @@
 
         // 4. Question Text
         const qTextEl = document.getElementById('q-text');
-        if (qTextEl) qTextEl.innerHTML = formatExamContent(rawQText);
+        if (qTextEl) {
+            const trimmedQText = String(rawQText || '').trim();
+            const orphanMatch = trimmedQText.match(/^regarding\s+['"‘“`]([^'"’”`]+)['"’”`]\??$/i);
+            if (!trimmedQText) {
+                qTextEl.innerHTML = '<span class="q-text-fallback">Question prompt unavailable in test data for this item.</span>';
+            } else if (orphanMatch) {
+                const safeRef = formatExamContent(`**${orphanMatch[1]}**`);
+                qTextEl.innerHTML = `<span class="q-text-fallback">Question prompt unavailable in test data (reference: ${safeRef}).</span>`;
+            } else {
+                qTextEl.innerHTML = formatExamContent(rawQText);
+            }
+        }
 
         // 5. Options Rendering
         const optsContainer = document.getElementById('options-container');
